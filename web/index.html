@@ -3931,9 +3931,11 @@ function clipWhere(c, full) {      // where a clip went; `full` (the clip window
     const row = p.url ? `<a class="cw-r ${k}" href="${esc(p.url)}" target="_blank" rel="noopener" title="Open on ${esc(APPS_BAR[p.platform]?.[0] || "")}">${inner}</a>`
       : `<span class="cw-r ${k}" title="${esc(p.error || (APPS_BAR[p.platform]?.[0] || ""))}">${inner}</span>`;
     if (!full || !p.error || p.status === "posted") return row;
-    const [h, t] = schWhy(p);
+    const [h, t, fix] = schWhy(p);
+    const again = fix === "none" ? "" : `<button type="button" class="btn sm" data-act="cpnow" data-id="${esc(p.id)}">${ic("send")}Try again now</button>`;
+    const cancel = p.status !== "failed" ? `<button type="button" class="btn sm ghost" data-act="cpstop" data-id="${esc(p.id)}">Cancel</button>` : "";
     return row + `<div class="cw-why ${k}"><b>${esc(h)}</b><span>${esc(t)}</span>
-      <div class="cw-acts"><button type="button" class="btn sm" data-act="cpnow" data-id="${esc(p.id)}">${ic("send")}Try again now</button>${p.status !== "failed" ? `<button type="button" class="btn sm ghost" data-act="cpstop" data-id="${esc(p.id)}">Cancel</button>` : ""}</div></div>`;
+      ${again || cancel ? `<div class="cw-acts">${again}${cancel}</div>` : ""}</div>`;
   }).join("")}</div>`;
 }
 const clipDots = c => {
@@ -4636,8 +4638,8 @@ function drawOverview() {
     <div class="card"${postSoon() ? " hidden" : ""}><div class="card-head"><div><h2>Post queue</h2><p class="sub">${o.paused ? "Paused. Recording and clipping carry on; nothing is posted." : "Queued clips go out at their scheduled time."}</p></div>
         <button class="btn ${o.paused ? "primary" : ""}" data-act="pause">${ic(o.paused ? "play" : "pause")}${o.paused ? "Resume posting" : "Pause all posting"}</button></div>
       ${o.posts.length ? `<div class="scroll"><table class="stack"><tr><th>When</th><th>Clip</th><th>Streamer</th><th>Account</th><th class="num">Views</th><th></th></tr>
-      ${o.posts.map(p => `<tr><td data-l="Status">${pst(p)}</td><td data-l="Clip" class="c-main">${p.url ? `<a class="lnk" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title)}${p.error ? `<div class="err" style="margin:2px 0 0">${esc(p.error)}</div>` : ""}</td><td data-l="Creator">${esc(p.creator_name || "None")}</td><td data-l="Account">${esc(p.account_name)}</td><td data-l="Views" class="num">${p.views ?? "–"}</td>
-        <td class="c-act" style="text-align:right">${p.status === "scheduled" ? `<button class="btn sm" data-act="pcancel" data-id="${p.id}">Cancel</button>` : p.status === "failed" ? `<button class="btn sm" data-act="pretry" data-id="${p.id}">Retry</button>` : ""}</td></tr>`).join("")}</table></div>`
+      ${o.posts.map(p => `<tr><td data-l="Status">${pst(p)}</td><td data-l="Clip" class="c-main">${p.url ? `<a class="lnk" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>` : esc(p.title)}${p.error ? `<div class="err" style="margin:2px 0 0">${schCanRetry(p) ? esc(p.error) : esc(schWhy(p).slice(0, 2).join(". "))}</div>` : ""}</td><td data-l="Creator">${esc(p.creator_name || "None")}</td><td data-l="Account">${esc(p.account_name)}</td><td data-l="Views" class="num">${p.views ?? "–"}</td>
+        <td class="c-act" style="text-align:right">${p.status === "scheduled" ? `<button class="btn sm" data-act="pcancel" data-id="${p.id}">Cancel</button>` : p.status === "failed" && schCanRetry(p) ? `<button class="btn sm" data-act="pretry" data-id="${p.id}">Retry</button>` : ""}</td></tr>`).join("")}</table></div>`
       : `<p class="help">Nothing queued or posted yet.</p>`}</div>`);
 }
 
@@ -4760,6 +4762,9 @@ function drawSchedule() {
 }
 function schActs(p, small) {
   const b = small ? "btn sm" : "btn";      // type=button: inside the post's dialog they must not close it before acting
+  if (!schCanRetry(p) && (p.status === "failed" || p.status === "scheduled"))
+    return p.status === "scheduled"
+      ? `<button type="button" class="${b}" data-act="schcancel" data-id="${esc(p.id)}">Cancel</button>` : "";
   if (p.status === "scheduled") return `<button type="button" class="${b}" data-act="schmove" data-id="${esc(p.id)}">${ic("clock")}Change time</button><button type="button" class="${b}" data-act="schnow" data-id="${esc(p.id)}">${ic("send")}Post now</button><button type="button" class="${b}" data-act="schcancel" data-id="${esc(p.id)}">Cancel</button>`;
   if (p.status === "failed" || p.status === "cancelled") return `<button type="button" class="${b}" data-act="schretry" data-id="${esc(p.id)}">${ic("send")}${p.status === "failed" ? "Retry" : "Post again"}</button>`;
   if (p.status === "posted" && p.url) return `<a class="${b}" href="${esc(p.url)}" target="_blank" rel="noopener">${ic("upright")}Open post</a>`;
@@ -4855,8 +4860,17 @@ function schCloseDlg() { const d = $("#schdlg"); if (d.open) d.close(); }   // i
 const schFind = id => (schState().data?.posts || []).find(p => p.id === id);
 // What went wrong with a post, in plain words, and what to do about it: [headline, explanation, the fix to offer]
 const schLocalCopy = /^(localhost|127\.0\.0\.1|\[::1\])$|\.(local|test|localhost)$/.test(location.hostname);
+function schCanRetry(p) {
+  return !(p.platform === "tiktok" && /unaudited_client_can_only_post_to_private_accounts|initiation (?:state unknown|result is unknown)/i.test(p.error || ""));
+}
 function schWhy(p) {
   const e = (p.error || "").toLowerCase(), pl = APPS_BAR[p.platform]?.[0] || "The platform";
+  if (!schCanRetry(p) && /initiation (?:state unknown|result is unknown)/i.test(e))
+    return ["TikTok upload status requires manual review",
+      "TikTok may have received this video, but PeakCut could not confirm its publication ID. Verify the TikTok account and post history manually before any new attempt; automated retry is blocked to avoid duplicates.", "none"];
+  if (!schCanRetry(p))
+    return ["TikTok app review required for public posts",
+      "TikTok rejected this upload because this app is not audited for public publishing. Reconnecting or retrying will not fix it. Keep public posting paused until rights are verified and the app is approved; private Sandbox testing requires its own explicit review.", "none"];
   if (/token|oauth|expired|unauthori|permission|401|403|reconnect|session/.test(e))
     return [`${pl} needs you to sign in again`, `PeakCut lost access to ${p.account_name}. This happens when the password changes or the access runs out. Reconnect the account, then retry.`, "reconnect"];
   if (/uploadlimitexceeded|daily upload limit/.test(e))
@@ -4877,11 +4891,11 @@ function schOpen(id) {
   let box;
   if (p.status === "failed" || (p.status === "scheduled" && p.error)) {
     const [h, t, fix] = schWhy(p), retrying = p.status === "scheduled";
-    const main = fix === "reconnect" ? `<button type="button" class="btn primary" data-act="schgo">${ic("plug")}Reconnect ${esc(pl)}</button>`
+    const main = fix === "none" ? "" : fix === "reconnect" ? `<button type="button" class="btn primary" data-act="schgo">${ic("plug")}Reconnect ${esc(pl)}</button>`
       : fix === "move" ? B("schmove", "Pick another time", "clock", true) : fix === "clip" && p.clip_ok ? `<button type="button" class="btn primary" data-act="schclip" data-j="${esc(p.job)}" data-c="${esc(p.clip)}">${ic("play")}Open clip</button>`
       : B(retrying ? "schnow" : "schretry", retrying ? "Try again now" : "Retry now", "send", true);
-    box = `<div class="sch-box ${retrying ? "warn" : "bad"}"><b>${retrying ? `Didn't go out yet · trying again ${away}` : "Not posted"}</b><h3>${esc(h)}</h3><p>${esc(t)}</p>
-      <div class="sch-dacts">${main}${fix !== "move" && !retrying ? B("schmove", "Pick another time", "clock") : ""}${retrying ? B("schcancel", "Cancel post") : ""}</div>
+    box = `<div class="sch-box ${retrying ? "warn" : "bad"}"><b>${retrying ? fix === "none" ? "Not posted · blocked" : `Didn't go out yet · trying again ${away}` : "Not posted"}</b><h3>${esc(h)}</h3><p>${esc(t)}</p>
+      <div class="sch-dacts">${main}${fix !== "none" && fix !== "move" && !retrying ? B("schmove", "Pick another time", "clock") : ""}${retrying ? B("schcancel", "Cancel post") : ""}</div>
       <details class="sch-tech"><summary>Technical details</summary><code>${esc(p.error)}</code></details></div>`;
   } else if (p.status === "scheduled") {
     box = `<div class="sch-box wait"><b>Waiting</b><h3>Goes out ${esc(when(p.at))}</h3><p>${esc(away[0].toUpperCase() + away.slice(1))}, on ${esc(pl)} · ${esc(p.account_name)}. Nothing to do: it posts by itself${schState().data?.paused ? ", once you resume posting" : ""}.</p>
@@ -6049,6 +6063,7 @@ function ttReviewRender() {
     control("music_confirmed", "I confirm the music is licensed for this use (or no protected music is included)", false) +
     '<p id="ttpolicy" class="ce2-note">By posting, you agree to TikTok\'s Music Usage Confirmation.</p>' +
     control("consent", "I reviewed the preview, caption, visibility and disclosures; I approve this upload", false) +
+    '<p id="ttreadyhint" class="ce2-note" role="status" aria-live="polite"></p>' +
     '<p class="ce2-note">TikTok may take several minutes to process and display your post. Sandbox posts may require a private TikTok account. Public posting needs TikTok approval.</p></div>';
   ttDisclosureRefresh();
 }
@@ -6081,8 +6096,19 @@ function ttDisclosureRefresh() {
     onlyMe.disabled = disclosure.blockSelfOnly;
     onlyMe.title = disclosure.blockSelfOnly ? "Branded content visibility cannot be set to private." : "";
   }
-  const submit = $("#clipdlg [data-act=cdgo]");
-  if (submit) submit.disabled = missingType;
+  const submit = $("#clipdlg [data-act=cdgo]"), ready = $("#ttreadyhint");
+  let reason = "";
+  try {
+    if (!D.tt?.creator || !D.tt?.id || !ttPayloadForSelection([D.tt.id]))
+      throw Error("Wait for TikTok creator settings, then review this post.");
+    const clip = jobOf(D.jid)?.clips?.find(c => c.id === D.cid);
+    const max = Number(D.tt.creator.max_video_post_duration_sec);
+    const seconds = Number(clip?.end) - Number(clip?.start);
+    if (!clip || !Number.isFinite(seconds) || seconds <= 0 || !Number.isInteger(max) || max <= 0 || seconds > max)
+      throw Error("Clip duration exceeds this TikTok account's video limit (" + max + "s), or duration is unavailable.");
+  } catch (e) { reason = e.message || "Complete the TikTok review."; }
+  if (submit) submit.disabled = !!reason;
+  if (ready) ready.textContent = reason || "TikTok review complete. Ready to publish when you choose.";
 }
 async function ttReviewRefresh() {
   const panel = $("#ttreview");
@@ -6128,6 +6154,7 @@ function ttSyncCaption() {
   if (field) field.value = ttCaption();
   const consent = $('#ttreview [data-tt="consent"]');
   if (consent) consent.checked = false;
+  if (D.tt) ttDisclosureRefresh();
 }
 document.addEventListener("input", e => {
   if (e.target.matches?.("#clipdlg [data-tx]")) ttSyncCaption();
